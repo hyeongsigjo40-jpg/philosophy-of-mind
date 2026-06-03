@@ -1,33 +1,68 @@
 import OpenAI from "openai";
-import { PDFParse } from "pdf-parse";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { createRequire } from "node:module";
 import { saveDocumentPagesWithChunks } from "@/lib/document-store";
 
 export const runtime = "nodejs";
 
 const MAX_PDF_SIZE = 10 * 1024 * 1024;
+const require = createRequire(import.meta.url);
+const pdfParse = require("pdf-parse/lib/pdf-parse.js") as (
+  buffer: Buffer,
+  options: {
+    pagerender: (pageData: PdfPageData) => Promise<string>;
+  },
+) => Promise<{
+  numpages: number;
+  text: string;
+}>;
 
-PDFParse.setWorker(
-  pathToFileURL(
-    path.join(
-      process.cwd(),
-      "node_modules",
-      "pdfjs-dist",
-      "legacy",
-      "build",
-      "pdf.worker.mjs",
-    ),
-  ).href,
-);
+type PdfPage = {
+  pageNumber: number;
+  content: string;
+};
+
+type PdfPageData = {
+  getTextContent: (options?: {
+    normalizeWhitespace?: boolean;
+    disableCombineTextItems?: boolean;
+  }) => Promise<{
+    items: {
+      str?: string;
+      transform?: number[];
+    }[];
+  }>;
+};
 
 function sanitizeTitle(fileName: string) {
   return fileName.replace(/\.pdf$/i, "").replaceAll("_", " ").trim();
 }
 
-export async function POST(request: Request) {
-  let parser: PDFParse | null = null;
+async function renderPageText(pageData: PdfPageData) {
+  const textContent = await pageData.getTextContent({
+    normalizeWhitespace: false,
+    disableCombineTextItems: false,
+  });
+  let text = "";
+  let lastY: number | undefined;
 
+  for (const item of textContent.items) {
+    if (typeof item.str !== "string") continue;
+    const currentY = item.transform?.[5];
+
+    if (lastY !== undefined && currentY !== undefined && currentY !== lastY) {
+      text += "\n";
+    } else if (text && !text.endsWith("\n")) {
+      text += " ";
+    }
+
+    text += item.str;
+    lastY = currentY;
+  }
+
+  return text.replace(/[ \t]+\n/g, "\n").replace(/[ \t]{2,}/g, " ").trim();
+}
+
+export async function POST(request: Request) {
   try {
     if (!process.env.OPENAI_API_KEY) {
       return Response.json(
@@ -61,15 +96,26 @@ export async function POST(request: Request) {
         : sanitizeTitle(file.name);
 
     const buffer = Buffer.from(await file.arrayBuffer());
-    parser = new PDFParse({ data: buffer });
-    const textResult = await parser.getText();
+    const extractedPages: PdfPage[] = [];
+    let currentPage = 0;
+    const result = await pdfParse(buffer, {
+      pagerender: async (pageData) => {
+        currentPage += 1;
+        const pageText = await renderPageText(pageData);
 
-    const pages = textResult.pages
-      .map((page) => ({
-        pageNumber: page.num,
-        content: page.text.trim(),
-      }))
-      .filter((page) => page.content.length > 0);
+        if (pageText) {
+          extractedPages.push({ pageNumber: currentPage, content: pageText });
+        }
+
+        return pageText;
+      },
+    });
+
+    const pages = extractedPages.length
+      ? extractedPages
+      : result.text.trim()
+        ? [{ pageNumber: 1, content: result.text.trim() }]
+        : [];
 
     if (pages.length === 0) {
       return Response.json(
@@ -82,7 +128,7 @@ export async function POST(request: Request) {
     }
 
     const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-    const result = await saveDocumentPagesWithChunks({
+    const saveResult = await saveDocumentPagesWithChunks({
       openai,
       title,
       pages,
@@ -92,17 +138,17 @@ export async function POST(request: Request) {
       metadata: {
         ingestion_method: "pdf_upload",
         original_file_name: file.name,
-        page_count: textResult.total,
+        page_count: result.numpages,
       },
     });
 
-    if (!result.ok) {
-      return Response.json({ error: result.message }, { status: 500 });
+    if (!saveResult.ok) {
+      return Response.json({ error: saveResult.message }, { status: 500 });
     }
 
     return Response.json({
-      ...result,
-      pageCount: textResult.total,
+      ...saveResult,
+      pageCount: result.numpages,
       extractedPageCount: pages.length,
       fileName: file.name,
     });
@@ -115,7 +161,5 @@ export async function POST(request: Request) {
       },
       { status: 500 },
     );
-  } finally {
-    await parser?.destroy();
   }
 }

@@ -43,6 +43,23 @@ type DocumentResponse = {
   };
 };
 
+async function readJsonOrError(response: Response) {
+  const contentType = response.headers.get("content-type") ?? "";
+
+  if (contentType.includes("application/json")) {
+    return (await response.json()) as DocumentResponse;
+  }
+
+  const text = await response.text();
+  return {
+    error: `서버가 JSON 대신 ${response.status} 응답을 반환했습니다. ${text
+      .replace(/<[^>]*>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 160)}`,
+  } satisfies DocumentResponse;
+}
+
 const examples = [
   "메리의 방 논증이 뭐야?",
   "능력지 반박을 시험 답안처럼 정리해줘",
@@ -159,7 +176,7 @@ export default function Home() {
         }),
       });
 
-      const data = (await response.json()) as DocumentResponse;
+      const data = await readJsonOrError(response);
 
       if (!response.ok) {
         throw new Error(data.error ?? "자료 저장 중 오류가 발생했습니다.");
@@ -201,7 +218,7 @@ export default function Home() {
         body: formData,
       });
 
-      const data = (await response.json()) as DocumentResponse;
+      const data = await readJsonOrError(response);
 
       if (!response.ok) {
         throw new Error(data.error ?? "PDF 업로드 중 오류가 발생했습니다.");
