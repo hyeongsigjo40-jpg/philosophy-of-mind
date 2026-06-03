@@ -34,6 +34,9 @@ type DocumentResponse = {
   ok?: boolean;
   error?: string;
   chunkCount?: number;
+  pageCount?: number;
+  extractedPageCount?: number;
+  fileName?: string;
   document?: {
     id: string;
     title: string;
@@ -72,6 +75,10 @@ export default function Home() {
     useState<DocumentSourceType>("personal_note");
   const [isSavingDocument, setIsSavingDocument] = useState(false);
   const [documentStatus, setDocumentStatus] = useState("");
+  const [pdfTitle, setPdfTitle] = useState("");
+  const [pdfFile, setPdfFile] = useState<File | null>(null);
+  const [isUploadingPdf, setIsUploadingPdf] = useState(false);
+  const [pdfStatus, setPdfStatus] = useState("");
 
   const canSubmit = useMemo(
     () => input.trim().length > 0 && !isLoading,
@@ -174,6 +181,48 @@ export default function Home() {
     }
   }
 
+  async function handlePdfSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (!pdfFile || isUploadingPdf) return;
+
+    setIsUploadingPdf(true);
+    setPdfStatus("PDF 페이지 텍스트를 추출하고 embedding을 저장하는 중입니다...");
+
+    try {
+      const formData = new FormData();
+      formData.append("file", pdfFile);
+      if (pdfTitle.trim()) {
+        formData.append("title", pdfTitle.trim());
+      }
+
+      const response = await fetch("/api/documents/pdf", {
+        method: "POST",
+        body: formData,
+      });
+
+      const data = (await response.json()) as DocumentResponse;
+
+      if (!response.ok) {
+        throw new Error(data.error ?? "PDF 업로드 중 오류가 발생했습니다.");
+      }
+
+      setPdfStatus(
+        `PDF 저장 완료: ${data.fileName ?? pdfFile.name} / ${data.extractedPageCount ?? 0}페이지 / ${data.chunkCount ?? 0}개 chunk`,
+      );
+      setPdfTitle("");
+      setPdfFile(null);
+    } catch (error) {
+      setPdfStatus(
+        error instanceof Error
+          ? `PDF 저장 실패: ${error.message}`
+          : "PDF 저장 실패: 알 수 없는 오류가 발생했습니다.",
+      );
+    } finally {
+      setIsUploadingPdf(false);
+    }
+  }
+
   return (
     <main className="min-h-screen overflow-hidden bg-[#f4efe3] text-[#21190f]">
       <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(214,84,48,0.18),transparent_28%),radial-gradient(circle_at_80%_10%,rgba(49,112,142,0.16),transparent_30%),linear-gradient(135deg,rgba(33,25,15,0.08),transparent_42%)]" />
@@ -266,14 +315,18 @@ export default function Home() {
               Add Knowledge
             </p>
             <h2 className="mt-1 text-2xl font-black tracking-[-0.04em]">
-              노트/텍스트 추가
+              노트/PDF 추가
             </h2>
             <p className="mt-2 text-sm leading-6 text-[#6f6252]">
-              여기에 넣은 내용은 chunk로 잘리고 OpenAI embedding을 거쳐 Supabase
-              vector DB에 저장됩니다. 저장 직후 챗봇 RAG 검색에 포함됩니다.
+              텍스트 노트는 chunk로 잘리고, PDF는 페이지별 텍스트 추출 후 다시
+              chunk로 잘립니다. 각 chunk는 OpenAI embedding을 거쳐 Supabase
+              vector DB에 저장되고, 저장 직후 챗봇 RAG 검색에 포함됩니다.
             </p>
 
             <form onSubmit={handleDocumentSubmit} className="mt-4 space-y-3">
+              <p className="text-xs font-black uppercase tracking-[0.2em] text-[#8a7b68]">
+                직접 입력
+              </p>
               <select
                 value={noteSourceType}
                 onChange={(event) =>
@@ -313,6 +366,47 @@ export default function Home() {
             {documentStatus ? (
               <p className="mt-3 rounded-2xl bg-white px-4 py-3 text-sm leading-6 text-[#4d3b28]">
                 {documentStatus}
+              </p>
+            ) : null}
+
+            <form
+              onSubmit={handlePdfSubmit}
+              className="mt-5 space-y-3 border-t border-[#21190f]/10 pt-5"
+            >
+              <p className="text-xs font-black uppercase tracking-[0.2em] text-[#8a7b68]">
+                PDF 업로드
+              </p>
+              <input
+                value={pdfTitle}
+                onChange={(event) => setPdfTitle(event.target.value)}
+                placeholder="PDF 제목을 비워두면 파일명으로 저장됩니다"
+                className="w-full rounded-2xl border border-[#21190f]/15 bg-white px-4 py-3 text-sm outline-none transition focus:border-[#d65430] focus:ring-4 focus:ring-[#d65430]/15"
+              />
+              <label className="block cursor-pointer rounded-2xl border border-dashed border-[#21190f]/25 bg-white px-4 py-4 text-sm leading-6 text-[#6f6252] transition hover:border-[#d65430]">
+                <input
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  className="sr-only"
+                  onChange={(event) => setPdfFile(event.target.files?.[0] ?? null)}
+                />
+                {pdfFile ? (
+                  <span className="font-bold text-[#21190f]">{pdfFile.name}</span>
+                ) : (
+                  "PDF 파일 선택. MVP 기준 10MB 이하, 텍스트형 PDF 권장"
+                )}
+              </label>
+              <button
+                type="submit"
+                disabled={isUploadingPdf || !pdfFile}
+                className="w-full rounded-2xl bg-[#31708e] px-5 py-3 text-sm font-black text-white transition hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:bg-[#c7b9a6]"
+              >
+                {isUploadingPdf ? "PDF 저장 중..." : "PDF를 RAG 자료로 저장"}
+              </button>
+            </form>
+
+            {pdfStatus ? (
+              <p className="mt-3 rounded-2xl bg-white px-4 py-3 text-sm leading-6 text-[#4d3b28]">
+                {pdfStatus}
               </p>
             ) : null}
           </section>

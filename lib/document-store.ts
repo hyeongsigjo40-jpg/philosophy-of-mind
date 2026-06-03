@@ -54,6 +54,13 @@ export type RetrievedDocumentSource = {
 const CHUNK_SIZE = 900;
 const CHUNK_OVERLAP = 120;
 
+type ChunkRecord = {
+  content: string;
+  pageNumber: number | null;
+  slideNumber: number | null;
+  chunkIndex: number;
+};
+
 export function toDisplaySource(sourceType: DocumentSourceType): DisplaySource {
   if (sourceType === "ppt") return "PPT";
   if (sourceType === "paper") return "논문";
@@ -132,6 +139,26 @@ export async function saveDocumentWithChunks(input: {
   fileName?: string;
   metadata?: Record<string, unknown>;
 }) {
+  return saveDocumentPagesWithChunks({
+    openai: input.openai,
+    title: input.title,
+    pages: [{ pageNumber: null, content: input.content }],
+    sourceType: input.sourceType,
+    fileType: input.fileType,
+    fileName: input.fileName,
+    metadata: input.metadata,
+  });
+}
+
+export async function saveDocumentPagesWithChunks(input: {
+  openai: OpenAI;
+  title: string;
+  pages: { pageNumber: number | null; content: string }[];
+  sourceType: DocumentSourceType;
+  fileType?: DocumentFileType;
+  fileName?: string;
+  metadata?: Record<string, unknown>;
+}) {
   const supabase = getSupabaseServerClient();
 
   if (!supabase) {
@@ -142,7 +169,14 @@ export async function saveDocumentWithChunks(input: {
     };
   }
 
-  const chunks = chunkText(input.content);
+  const chunks: ChunkRecord[] = input.pages.flatMap((page) =>
+    chunkText(page.content).map((content, index) => ({
+      content,
+      pageNumber: page.pageNumber,
+      slideNumber: null,
+      chunkIndex: index,
+    })),
+  );
 
   if (chunks.length === 0) {
     return { ok: false, message: "저장할 내용이 비어 있습니다." };
@@ -150,7 +184,10 @@ export async function saveDocumentWithChunks(input: {
 
   const embeddings = await embedTexts(
     input.openai,
-    chunks.map((chunk) => `${input.title}\n${chunk}`),
+    chunks.map((chunk) => {
+      const pageLabel = chunk.pageNumber ? `p. ${chunk.pageNumber}` : "note";
+      return `${input.title} / ${pageLabel}\n${chunk.content}`;
+    }),
   );
 
   const { data: document, error: documentError } = await supabase
@@ -176,15 +213,17 @@ export async function saveDocumentWithChunks(input: {
     chunks.map((content, index) => ({
       document_id: document.id,
       source_label: sourceLabel,
-      page_number: null,
-      slide_number: null,
-      chunk_index: index,
-      content,
+      page_number: content.pageNumber,
+      slide_number: content.slideNumber,
+      chunk_index: content.chunkIndex,
+      content: content.content,
       embedding: embeddings[index],
       metadata: {
         ...(input.metadata ?? {}),
         title: input.title,
         source_type: input.sourceType,
+        page_number: content.pageNumber,
+        file_name: input.fileName ?? null,
       },
     })),
   );

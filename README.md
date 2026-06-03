@@ -11,6 +11,7 @@
 - 답변에서 `[PPT]`, `[논문]`, `[강의 필기]`, `[내 노트]`, `[일반 설명]` 출처 구분
 - OpenAI Tool Calling으로 `save_note`, `list_notes` 실행
 - 화면에서 텍스트 노트/자료 직접 추가 가능
+- PDF 업로드, 페이지별 텍스트 추출, 페이지 번호 기반 chunk 저장 가능
 - Next.js App Router 기반 Vercel 배포 가능
 
 ## 빠른 실행
@@ -49,12 +50,19 @@ Supabase SQL Editor에서 `supabase/schema.sql` 내용을 실행합니다.
 
 ## 실습 시나리오
 
-1. 오른쪽 `노트/텍스트 추가` 영역에 제목과 내용을 입력합니다.
-2. `RAG 자료로 저장` 버튼을 누릅니다.
-3. 저장 완료 메시지에서 chunk 수를 확인합니다.
+1. 오른쪽 `노트/PDF 추가` 영역에 텍스트 노트를 입력하거나 PDF를 선택합니다.
+2. `RAG 자료로 저장` 또는 `PDF를 RAG 자료로 저장` 버튼을 누릅니다.
+3. 저장 완료 메시지에서 페이지 수와 chunk 수를 확인합니다.
 4. 저장한 내용과 관련된 질문을 채팅에 입력합니다.
-5. 오른쪽 `검색된 근거` 패널에 `[내 노트]`, `[강의 필기]`, `[논문]`, `[PPT]` 출처가 표시되는지 확인합니다.
+5. 오른쪽 `검색된 근거` 패널에 `[논문] 파일명 · p. 1`, `[내 노트] chunk 1` 같은 출처가 표시되는지 확인합니다.
 6. `방금 설명을 노트로 저장해줘`처럼 말하면 OpenAI Tool Calling이 `save_note`를 호출합니다.
+
+## PDF 업로드 주의사항
+
+- MVP 기준 PDF 크기는 10MB 이하로 제한합니다.
+- 텍스트형 PDF는 페이지별 추출이 됩니다.
+- 스캔 이미지 PDF는 아직 OCR이 없어 텍스트 추출이 되지 않을 수 있습니다.
+- PDF는 `source_type='paper'`, `file_type='pdf'`로 저장되며 답변 출처에는 `[논문]`으로 표시됩니다.
 
 ## Vercel 배포
 
@@ -66,9 +74,10 @@ Supabase SQL Editor에서 `supabase/schema.sql` 내용을 실행합니다.
 
 ## 파일 구조
 
-- `app/page.tsx`: 채팅 UI, 자료 추가 UI, RAG 출처/tool call 결과 패널
+- `app/page.tsx`: 채팅 UI, 자료 추가 UI, PDF 업로드 UI, RAG 출처/tool call 결과 패널
 - `app/api/chat/route.ts`: OpenAI 호출, RAG 검색, tool calling 실행
 - `app/api/documents/route.ts`: 직접 입력한 텍스트 자료 저장 API
+- `app/api/documents/pdf/route.ts`: PDF 업로드, 페이지별 텍스트 추출, embedding 저장 API
 - `lib/document-store.ts`: chunking, embedding 생성, Supabase 저장/검색
 - `lib/rag.ts`: RAG 검색 orchestration과 프롬프트 컨텍스트 구성
 - `lib/supabase-server.ts`: Supabase 서버 클라이언트
