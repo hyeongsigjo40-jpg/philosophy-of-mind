@@ -1,36 +1,75 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Mind Philosophy Tutor
 
-## Getting Started
+심리철학 강의 실습용 `LLM API + RAG + Tool Calling + Supabase` 챗봇 MVP입니다.
 
-First, run the development server:
+## 구현된 기능
+
+- OpenAI Chat Completions API로 한국어 튜터 답변 생성
+- OpenAI Embeddings API로 자료 chunk 임베딩 생성
+- Supabase `documents`, `document_chunks`에 자료와 embedding 저장
+- Supabase `match_document_chunks` RPC 우선 검색, 작은 MVP 데이터셋에서는 서버 코사인 검색 fallback
+- 답변에서 `[PPT]`, `[논문]`, `[강의 필기]`, `[내 노트]`, `[일반 설명]` 출처 구분
+- OpenAI Tool Calling으로 `save_note`, `list_notes` 실행
+- 화면에서 텍스트 노트/자료 직접 추가 가능
+- Next.js App Router 기반 Vercel 배포 가능
+
+## 빠른 실행
 
 ```bash
+npm install
+cp .env.example .env.local
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+브라우저에서 [http://localhost:3000](http://localhost:3000)을 엽니다.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## 환경변수
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+`.env.local` 또는 Vercel Project Settings에 아래 값을 설정합니다.
 
-## Learn More
+```bash
+OPENAI_API_KEY=sk-...
+OPENAI_MODEL=gpt-4.1-mini
+OPENAI_EMBEDDING_MODEL=text-embedding-3-small
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=sb_secret_...
+```
 
-To learn more about Next.js, take a look at the following resources:
+`SUPABASE_SERVICE_ROLE_KEY`는 서버 라우트에서만 사용합니다. 브라우저 코드에 노출하지 마세요.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Supabase 설정
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Supabase SQL Editor에서 `supabase/schema.sql` 내용을 실행합니다.
 
-## Deploy on Vercel
+핵심 구조는 다음과 같습니다.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+- `documents`: 업로드/입력한 PPT, 논문, 강의 필기, 개인 노트의 문서 단위 metadata
+- `document_chunks`: 페이지/슬라이드/chunk 단위 텍스트와 `vector(1536)` embedding
+- `match_document_chunks`: 질문 embedding과 가까운 chunk를 찾는 pgvector 검색 함수
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## 실습 시나리오
+
+1. 오른쪽 `노트/텍스트 추가` 영역에 제목과 내용을 입력합니다.
+2. `RAG 자료로 저장` 버튼을 누릅니다.
+3. 저장 완료 메시지에서 chunk 수를 확인합니다.
+4. 저장한 내용과 관련된 질문을 채팅에 입력합니다.
+5. 오른쪽 `검색된 근거` 패널에 `[내 노트]`, `[강의 필기]`, `[논문]`, `[PPT]` 출처가 표시되는지 확인합니다.
+6. `방금 설명을 노트로 저장해줘`처럼 말하면 OpenAI Tool Calling이 `save_note`를 호출합니다.
+
+## Vercel 배포
+
+1. GitHub에 프로젝트를 push합니다.
+2. Vercel에서 새 프로젝트로 import합니다.
+3. Environment Variables에 `.env.example`의 값을 추가합니다.
+4. Build Command는 `npm run build`, Output은 Next.js 기본값을 사용합니다.
+5. 배포 후 `/` 화면에서 위 실습 시나리오를 실행합니다.
+
+## 파일 구조
+
+- `app/page.tsx`: 채팅 UI, 자료 추가 UI, RAG 출처/tool call 결과 패널
+- `app/api/chat/route.ts`: OpenAI 호출, RAG 검색, tool calling 실행
+- `app/api/documents/route.ts`: 직접 입력한 텍스트 자료 저장 API
+- `lib/document-store.ts`: chunking, embedding 생성, Supabase 저장/검색
+- `lib/rag.ts`: RAG 검색 orchestration과 프롬프트 컨텍스트 구성
+- `lib/supabase-server.ts`: Supabase 서버 클라이언트
+- `supabase/schema.sql`: Supabase pgvector 테이블/함수 SQL
